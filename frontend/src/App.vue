@@ -136,15 +136,36 @@
         :label="detail.label"
         :span="detail.value === 'requestBody' || detail.value === 'responseBody' ? 2 : 1"
       >
-        <div class="log-detail-value">
+        <div
+          class="log-detail-value"
+          :class="{ 'is-body': detail.value === 'requestBody' || detail.value === 'responseBody' }"
+          @click="detail.value === 'requestBody' || detail.value === 'responseBody' ? openBodyView(detail.value) : undefined"
+        >
           <el-tag :round="true" v-if="detail.value === 'level'" :type="Level[detailData?.level || 'UNKNOWN'].color">{{ detailData?.[detail.value] }}</el-tag>
           <el-tag :round="true" v-else-if="detail.value === 'requestMethod'" :type="Method[detailData?.requestMethod || 'UNKNOWN'].color">{{ detailData?.[detail.value] }}</el-tag>
           <el-tag :round="true" v-else-if="detail.value === 'responseStatus'" :type="(Number(detailData?.responseStatus || 500)) > 400 ? 'danger' : 'success'">{{ detailData?.[detail.value] }}</el-tag>
-          <pre v-else-if="detail.value === 'requestBody' || detail.value === 'responseBody'" class="log-detail-body">{{ formatBody(detailData?.[detail.value]) }}</pre>
+          <template v-else-if="detail.value === 'requestBody' || detail.value === 'responseBody'">
+            <div class="log-detail-body-head">
+              <span>点击放大查看</span>
+              <el-icon><FullScreen /></el-icon>
+            </div>
+            <pre class="log-detail-body">{{ formatBody(detailData?.[detail.value]) }}</pre>
+          </template>
           <span v-else>{{ detailData?.[detail.value] }}</span>
         </div>
       </el-descriptions-item>
     </el-descriptions>
+  </el-dialog>
+
+  <el-dialog
+    align-center
+    v-model="bodyViewVisible"
+    :title="bodyViewTitle"
+    width="92%"
+    class="log-body-dialog"
+    destroy-on-close
+  >
+    <pre class="log-body-fullscreen">{{ bodyViewContent }}</pre>
   </el-dialog>
 
   <el-dialog v-model="release" title="更新中心" width="80%" :before-close="closeRelease">
@@ -197,7 +218,7 @@ import {
   StartListen,
   Stop
 } from "./api/config.api";
-import {onMounted, onUnmounted} from "vue";
+import {computed, onMounted, onUnmounted, ref} from "vue";
 import {formatBody, GetLog, GetLogList} from "./api/log.api";
 import {
   closeRelease,
@@ -209,6 +230,18 @@ import {
   releaseData, updating
 } from "./data/release.data";
 import {downloadRelease, openRelease} from "./api/release.api";
+import type {Log} from "./data/log.data";
+
+const bodyViewVisible = ref(false)
+const bodyViewKey = ref<'requestBody' | 'responseBody'>('requestBody')
+const bodyViewTitle = computed(() => bodyViewKey.value === 'requestBody' ? '请求体' : '响应体')
+const bodyViewContent = computed(() => formatBody(detailData.value?.[bodyViewKey.value]))
+const openBodyView = (key: keyof Log) => {
+  if (key !== 'requestBody' && key !== 'responseBody') return
+  bodyViewKey.value = key
+  bodyViewVisible.value = true
+}
+
 const Method:Record<string,{color:"success" | "info" | "warning" | "danger"}> = {
   GET:{color:'success'},
   POST:{color:'info'},
@@ -318,27 +351,77 @@ onUnmounted(() => {
   gap: 1px;
 }
 .log-detail-value {
+  width: 100%;
+  height: 40px;
   max-width: 100%;
-  max-height: 240px;
-  overflow: auto;
+  overflow: hidden;
   font-size: 14px;
   text-align: left;
+  display: flex;
+  align-items: center;
+}
+.log-detail-value > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.log-detail-value.is-body {
+  height: 112px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  cursor: pointer;
+  padding: 4px 0;
+  box-sizing: border-box;
+}
+.log-detail-value.is-body:hover {
+  color: var(--el-color-primary);
+}
+.log-detail-body-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 1;
+}
+.log-detail-value.is-body:hover .log-detail-body-head {
+  color: var(--el-color-primary);
 }
 .log-detail-body{
   margin: 0;
+  flex: 1;
+  min-height: 0;
   max-width: 100%;
+  overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
-  font-family: inherit;
+  font-family: Consolas, Monaco, monospace;
+  font-size: 12px;
   text-align: left;
+  line-height: 1.4;
 }
 .log-detail-desc :deep(.el-descriptions__table){
   table-layout: fixed;
   width: 100%;
 }
+.log-detail-desc :deep(.el-descriptions__label),
 .log-detail-desc :deep(.el-descriptions__content){
+  padding-top: 8px;
+  padding-bottom: 8px;
+  vertical-align: middle;
   overflow: hidden;
+}
+.log-detail-desc :deep(.el-descriptions__content){
+  height: 56px;
+  box-sizing: border-box;
+}
+.log-detail-desc :deep(.el-descriptions__content:has(.is-body)){
+  height: 128px;
 }
 :deep(.el-dialog){
   margin-top: 5vh;
@@ -353,6 +436,28 @@ onUnmounted(() => {
   min-height: 0;
   overflow: auto;
   padding: 1rem 20px;
+}
+:deep(.log-body-dialog){
+  max-height: 90vh;
+  height: 90vh;
+}
+:deep(.log-body-dialog .el-dialog__body){
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.log-body-fullscreen{
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-family: Consolas, Monaco, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
 }
 .release-desc :deep(.el-descriptions__table){
   table-layout: fixed;

@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	Version          = "v1.0.8"
+	Version          = "v1.0.9"
 	GitHubOwner      = "Shireney"
 	GitHubRepo       = "path-split"
 	ExitingForUpdate bool
