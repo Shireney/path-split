@@ -94,7 +94,11 @@ func main() {
 			time.Sleep(time.Second)
 		}
 	}()
+	var quitting bool
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		if quitting || types.ExitingForUpdate {
+			return
+		}
 		window.Hide()
 		event.Cancel()
 	})
@@ -149,6 +153,7 @@ func main() {
 	})
 
 	menu.Add("退出").OnClick(func(ctx *application.Context) {
+		quitting = true
 		app.Quit()
 	})
 	tray.SetMenu(menu)

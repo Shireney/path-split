@@ -3,8 +3,10 @@ package main
 import (
 	"changeme/internal/types"
 	"changeme/internal/utils"
-	"github.com/wailsapp/wails/v3/pkg/application"
+	"os"
 	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type App struct{}
@@ -100,14 +102,16 @@ func (app *App) ApplyRelease(setupPath string) utils.Result[bool] {
 		Percent: 60,
 	})
 	go func() {
-		time.Sleep(1 * time.Second)
+		time.Sleep(800 * time.Millisecond)
 		emitUpdateProgress(types.DownloadProgress{
 			Stage:   "install",
 			Message: "重启中",
 			Percent: 100,
 		})
-		time.Sleep(1 * time.Second)
+		time.Sleep(500 * time.Millisecond)
 		application.Get().Quit()
+		time.Sleep(2 * time.Second)
+		os.Exit(0)
 	}()
 	return utils.Success[bool](true, "正在安装并重启")
 }

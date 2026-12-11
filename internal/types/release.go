@@ -13,12 +13,16 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 var (
-	Version     = "v1.0.8"
-	GitHubOwner = "Shireney"
-	GitHubRepo  = "path-split"
+	Version          = "v1.0.8"
+	GitHubOwner      = "Shireney"
+	GitHubRepo       = "path-split"
+	ExitingForUpdate bool
+	createNoWindow   = uint32(0x08000000)
 )
 
 // ReleaseInfo 版本信息
@@ -216,11 +220,12 @@ func ApplyRelease(setupPath string) error {
 		strconv.Itoa(os.Getpid()),
 		filepath.Dir(exePath),
 	)
+	ExitingForUpdate = true
 	cmd.Dir = os.TempDir()
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow: true,
 		// CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
-		CreationFlags: 0x08000000 | 0x00000200 | 0x01000000,
+		CreationFlags: createNoWindow | 0x00000200 | 0x01000000,
 	}
 	return cmd.Start()
 }
@@ -240,27 +245,28 @@ func RunApplyUpdate(setupPath, parentPidStr, installDir string) {
 	logf("updater start setup=%s pid=%s dir=%s self=%d", setupPath, parentPidStr, installDir, os.Getpid())
 	parentPid, _ := strconv.Atoi(parentPidStr)
 	for i := 0; i < 90; i++ {
-		if parentPid > 0 && !pidAlive(parentPid) {
+		if parentPid <= 0 || !pidAlive(parentPid) {
 			break
 		}
 		time.Sleep(time.Second)
 	}
-	logf("parent exited")
-
-	// 清掉安装目录里残留的 path-split.exe（托盘等）；不会误杀 Temp 里的 updater
-	kill := exec.Command("taskkill", "/F", "/IM", "path-split.exe", "/T")
-	kill.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	_ = kill.Run()
-	time.Sleep(2 * time.Second)
+	if parentPid > 0 && pidAlive(parentPid) {
+		logf("parent still alive, killing pid=%d", parentPid)
+		_, _ = runHidden("taskkill", "/F", "/PID", strconv.Itoa(parentPid), "/T")
+	}
+	logf("parent gone")
 
 	exe := filepath.Join(installDir, "path-split.exe")
+	// 不会误杀 Temp 里的 path-split-updater.exe
+	killOut, killErr := runHidden("taskkill", "/F", "/IM", "path-split.exe", "/T")
+	logf("taskkill im: err=%v out=%s", killErr, killOut)
+	unlockExe(exe, logf)
 
-	// 同 DBX：弹出 NSIS 安装窗口（不带 /S），装回原目录
-	// /D= 必须是最后一个参数，且不要加引号
-	logf("running setup UI /D=%s", installDir)
-	cmd := exec.Command(setupPath, "/D="+installDir)
+	// 静默装回原目录。/D= 必须是最后一个参数，且不要加引号
+	logf("running setup /S /D=%s", installDir)
+	cmd := exec.Command(setupPath, "/S", "/D="+installDir)
 	cmd.Dir = filepath.Dir(setupPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: false}
+	cmd.SysProcAttr = hiddenProc()
 	err := cmd.Run()
 	logf("setup done err=%v", err)
 	if err != nil {
@@ -268,6 +274,7 @@ func RunApplyUpdate(setupPath, parentPidStr, installDir string) {
 		return
 	}
 
+	_ = os.Remove(exe + ".old")
 	if _, err := os.Stat(exe); err != nil {
 		logf("exe missing after setup: %v", err)
 		return
@@ -279,6 +286,48 @@ func RunApplyUpdate(setupPath, parentPidStr, installDir string) {
 		return
 	}
 	logf("restarted ok")
+}
+
+func hiddenProc() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: createNoWindow,
+	}
+}
+
+func runHidden(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = hiddenProc()
+	b, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(b)), err
+}
+
+// unlockExe 等文件句柄释放；仍占用则改名（Windows 允许对正在运行的 exe 改名）
+func unlockExe(exe string, logf func(string, ...any)) {
+	bak := exe + ".old"
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		f, err := os.OpenFile(exe, os.O_WRONLY, 0)
+		if err == nil {
+			_ = f.Close()
+			logf("exe writable")
+			return
+		}
+		if os.IsNotExist(err) {
+			logf("exe already gone")
+			return
+		}
+		_ = os.Remove(bak)
+		if rerr := os.Rename(exe, bak); rerr == nil {
+			logf("renamed locked exe to %s", bak)
+			return
+		}
+		if time.Now().After(deadline) {
+			logf("exe still locked: %v", err)
+			return
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
 }
 
 func copyFile(src, dst string) error {
@@ -299,14 +348,19 @@ func copyFile(src, dst string) error {
 }
 
 func pidAlive(pid int) bool {
-	cmd := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/NH")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	b, err := cmd.Output()
+	if pid <= 0 {
+		return false
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return false
 	}
-	s := string(b)
-	return strings.Contains(s, strconv.Itoa(pid)) && !strings.Contains(strings.ToLower(s), "no tasks")
+	defer windows.CloseHandle(h)
+	var code uint32
+	if err := windows.GetExitCodeProcess(h, &code); err != nil {
+		return false
+	}
+	return code == 259 // STILL_ACTIVE
 }
 
 func compareVersion(current, latest string) int {

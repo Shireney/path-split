@@ -93,8 +93,20 @@ Section
     !insertmacro wails.webview2runtime
 
     SetOutPath $INSTDIR
-    
+
+    ; 覆盖安装时先关掉正在运行的主程序，否则会报 Error opening file for writing
+    nsExec::ExecToLog 'taskkill /F /IM ${PRODUCT_EXECUTABLE} /T'
+    Sleep 2000
+    IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" 0 files_ready
+        ClearErrors
+        Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+        IfErrors 0 files_ready
+            Delete "$INSTDIR\${PRODUCT_EXECUTABLE}.old"
+            Rename "$INSTDIR\${PRODUCT_EXECUTABLE}" "$INSTDIR\${PRODUCT_EXECUTABLE}.old"
+    files_ready:
+
     !insertmacro wails.files
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}.old"
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
