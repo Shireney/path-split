@@ -3,9 +3,11 @@ package types
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -111,7 +113,7 @@ func readRequestBody(r *http.Request) string {
 		// 读完限长后把原 body 补回（截断场景下后续 handler 也只拿到限长内容；大上传本就不该全进日志）
 		r.Body = io.NopCloser(bytes.NewReader(plain))
 		if err == nil && len(plain) > 0 {
-			parts = append(parts, "body="+truncateLogText(string(plain)))
+			parts = append(parts,truncateLogText(string(plain)))
 		}
 	}
 	return strings.Join(parts, "\n")
@@ -151,6 +153,16 @@ func (rs routes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, rt := range rs {
 		if rt.prefix == "/" || path == rt.prefix || strings.HasPrefix(path, rt.prefix+"/") {
 			requestBody := readRequestBody(r)
+			req := requestBody
+			trim := strings.TrimSpace(req)
+			raw := []byte(trim)
+			var buf bytes.Buffer
+			if err :=json.Indent(&buf,raw,""," ");err == nil{
+				req =buf.String()
+			}else{
+				log.Printf("failed:%v , raw:%q",err,trim)
+			}
+				
 			rt.handle.ServeHTTP(sw, r)
 			Info(Log{
 				Level:          LevelDispatch(sw.status),
@@ -160,7 +172,7 @@ func (rs routes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ResponseStatus: strconv.Itoa(sw.status),
 				Time:           time.Now().Format("2006-01-02 15:04:05"),
 				URL:            FullRequestURL(r),
-				RequestBody:    requestBody,
+				RequestBody:    req,
 				ResponseBody:   decodeResponseBody(sw),
 			})
 			return
